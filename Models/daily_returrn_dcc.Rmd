@@ -1,0 +1,2111 @@
+---
+title: "Covariance Matrix Forcasting"
+author: "Vaibhav Bhatt"
+date: "2026-07-24"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Taking data from csv for 5 year cryptocurrency
+
+```{r}
+
+# save.image(file = "C:/Users/YourName/Documents/workspace.RData")
+# load("workspace.RData")
+
+# BTC
+df_btc = read.csv("BTC_5.csv")
+
+# ETH
+df_eth = read.csv("ETH_5.csv")
+
+# SOL
+df_sol = read.csv("SOL_5.csv")
+
+# LTC
+df_ltc = read.csv("LTC_5.csv")
+
+# ADA
+df_ada = read.csv("ADA_5.csv")
+
+```
+
+```{r}
+head(df_btc)
+```
+
+
+Creating a merged database with timestamp and closing prices
+```{r}
+
+btc = data.frame(timestamp = df_btc$timestamp, BTC = df_btc$close)
+
+eth = data.frame(timestamp = df_eth$timestamp, ETH = df_eth$close)
+
+sol = data.frame(timestamp = df_sol$timestamp, SOL = df_sol$close)
+
+ltc = data.frame(timestamp = df_ltc$timestamp, LTC = df_ltc$close)
+
+ada = data.frame(timestamp = df_ada$timestamp, ADA = df_ada$close)
+
+```
+
+Creating a merged dataframe for all currencies for checking for null values
+
+```{r}
+
+prices = Reduce(function(x, y) merge(x, y, by = "timestamp", all = TRUE), list(btc, eth, sol, ltc, ada))
+
+prices
+
+```
+
+Check for rows containing NA values and display the rows
+
+```{r}
+
+missing_rows = prices[!complete.cases(prices), ]
+
+print(missing_rows)
+
+```
+
+Dropping the specified timestamp
+
+```{r}
+
+df_btc = df_btc[df_btc$timestamp != "2021-04-25 04:01:00", ]
+df_eth = df_eth[df_eth$timestamp != "2021-04-25 04:01:00", ]
+df_ltc = df_ltc[df_ltc$timestamp != "2021-04-25 04:01:00", ]
+df_sol = df_sol[df_sol$timestamp != "2021-04-25 04:01:00", ]
+df_ada = df_ada[df_ada$timestamp != "2021-04-25 04:01:00", ]
+
+```
+
+Comparing with the expected timestamp of 5 year for 1 minute frequency and getting the missing timestamp
+
+```{r}
+
+prices$timestamp = as.POSIXct(prices$timestamp, format = "%Y-%m-%d %H:%M:%S")
+
+expected = seq(
+  from = min(prices$timestamp),
+  to = max(prices$timestamp),
+  by = "1 min"
+)
+
+# Print the results
+cat("Expected:", length(expected), "\n")
+cat("Actual:", nrow(prices), "\n")
+cat("Missing:", length(expected) - nrow(prices), "\n")
+
+```
+
+```{r}
+head(prices)
+```
+
+So as only 1000 values are missing from 2.6 million values we can use this dataset.
+
+Calculating the returns from the dataset
+
+```{r}
+
+library(dplyr)
+
+# BTC
+ret_btc = (prices$BTC - lag(prices$BTC)) / lag(prices$BTC)
+cat("BTC Returns:\n")
+print(ret_btc)
+
+# ETH
+ret_eth = (prices$ETH - lag(prices$ETH)) / lag(prices$ETH)
+cat("ETH Returns:\n")
+print(ret_eth)
+
+# SOL
+ret_sol = (prices$SOL - lag(prices$SOL)) / lag(prices$SOL)
+cat("SOL Returns:\n")
+print(ret_sol)
+
+# LTC
+ret_ltc = (prices$LTC - lag(prices$LTC)) / lag(prices$LTC)
+cat("LTC Returns:\n")
+print(ret_ltc)
+
+# ADA
+ret_ada = (prices$ADA - lag(prices$ADA)) / lag(prices$ADA)
+cat("ADA Returns:\n")
+print(ret_ada)
+```
+
+Creating a combined returns dataframe for each currency
+
+```{r}
+# Creating a return dataframe
+
+returns = data.frame(
+  timestamp = prices$timestamp,
+  BTC = as.numeric(ret_btc),
+  ETH = as.numeric(ret_eth),
+  SOL = as.numeric(ret_sol),
+  LTC = as.numeric(ret_ltc),
+  ADA = as.numeric(ret_ada)
+)
+
+# Remove the first row containing NA returns
+returns = na.omit(returns)
+
+returns
+```
+
+Creating cov_matrix from these 5 minute returns
+
+```{r}
+
+# Realized covariance for 5 years
+
+returns$timestamp = as.Date(returns$timestamp, tz = "Asia/Kolkata")
+
+cov_matrices = list()
+
+unique_dates = unique(returns$timestamp)
+
+for(i in seq_along(unique_dates)) {
+  
+  date = unique_dates[i]
+  group = returns[returns$timestamp == date, , drop = FALSE]
+  
+  day_returns = group[, setdiff(names(group), "timestamp"), drop = FALSE]
+  
+  day_returns = na.omit(day_returns)
+  
+  realized_cov = t(as.matrix(day_returns)) %*% as.matrix(day_returns)
+  
+  cov_matrices[[paste0("d",i)]] = realized_cov
+}
+
+cov_matrices['d365']
+
+length(cov_matrices)
+
+```
+
+Calculating daily simple return
+
+```{r}
+library(data.table)
+
+setDT(returns)
+
+# Explicitly set timezone
+attr(returns$timestamp, "tzone") <- "Asia/Kolkata"
+
+# Extract date according to IST
+returns[, date := as.Date(timestamp, tz = "Asia/Kolkata")]
+
+daily_returns <- returns[, .(
+  BTC = prod(1 + BTC, na.rm = TRUE) - 1,
+  ETH = prod(1 + ETH, na.rm = TRUE) - 1,
+  SOL = prod(1 + SOL, na.rm = TRUE) - 1,
+  LTC = prod(1 + LTC, na.rm = TRUE) - 1,
+  ADA = prod(1 + ADA, na.rm = TRUE) - 1
+), by = date]
+
+daily_returns
+```
+
+```{r}
+
+head(daily_returns)
+```
+
+
+
+```{r}
+save.image("dccgarch_finally.RData")
+```
+
+QQ Plots to see departure from normality
+
+```{r}
+qqnorm(daily_returns$BTC)
+qqline(daily_returns$BTC, col = "red")
+```
+
+```{r}
+qqnorm(daily_returns$ETH)
+qqline(daily_returns$ETH, col = "red")
+```
+
+```{r}
+qqnorm(daily_returns$SOL)
+qqline(daily_returns$SOL, col = "red")
+```
+
+```{r}
+qqnorm(daily_returns$LTC)
+qqline(daily_returns$LTC, col = "red")
+```
+
+```{r}
+qqnorm(daily_returns$ADA)
+qqline(daily_returns$ADA, col = "red")
+```
+
+Testing for stationarity using ADF test
+
+```{r}
+
+library(tseries)
+
+# p value = 0.01 so null hypothesis is rejected
+
+adf.test(daily_returns$BTC)
+
+```
+
+```{r}
+# p value = 0.01 so null hypothesis is rejected
+
+adf.test(daily_returns$ETH)
+
+```
+
+```{r}
+# p value = 0.01 so null hypothesis is rejected
+
+adf.test(daily_returns$SOL)
+
+```
+
+```{r}
+# p value = 0.01 so null hypothesis is rejected
+
+adf.test(daily_returns$LTC)
+
+```
+
+```{r}
+# p value = 0.01 so null hypothesis is rejected
+
+adf.test(daily_returns$ADA)
+
+```
+
+Testing for ARCH effect
+
+```{r}
+
+# Null hypothesis is rejected
+
+library(FinTS)
+
+ArchTest(daily_returns$BTC)
+
+```
+
+
+```{r}
+
+# Null hypothesis is rejected
+
+ArchTest(daily_returns$ETH)
+
+```
+
+
+```{r}
+
+# Null hypothesis is rejected
+
+ArchTest(daily_returns$SOL)
+
+```
+
+
+```{r}
+
+# Null hypothesis is rejected
+
+ArchTest(daily_returns$LTC)
+
+```
+
+
+```{r}
+
+# Null hypothesis is rejected
+
+ArchTest(daily_returns$ADA)
+
+```
+
+```{r}
+
+# From this we can see that there are significant spikes in acf and pacf but their magnitude is small so we can say there is very little serial dependence and autocorrelation between returns.
+
+acf(daily_returns$BTC, ylim = c(-0.06, 0.06))
+pacf(daily_returns$BTC)
+```
+
+```{r}
+
+# From this we can see that there are significant spikes in acf and pacf but their magnitude is small so we can say there is very little serial dependence and autocorrelation between returns.
+
+acf(daily_returns$ETH, ylim = c(-0.06, 0.06))
+pacf(daily_returns$ETH)
+```
+
+
+```{r}
+
+# From this we can see that there are significant spikes in acf and pacf but their magnitude is small so we can say there is very little serial dependence and autocorrelation between returns.
+
+acf(daily_returns$SOL, ylim = c(-0.06, 0.06))
+pacf(daily_returns$SOL)
+```
+
+
+```{r}
+
+# From this we can see that there are significant spikes in acf and pacf but their magnitude is small so we can say there is very little serial dependence and autocorrelation between returns.
+
+acf(daily_returns$LTC, ylim = c(-0.06, 0.06))
+pacf(daily_returns$LTC)
+```
+
+
+```{r}
+
+# From this we can see that there are significant spikes in acf and pacf but their magnitude is small so we can say there is very little serial dependence and autocorrelation between returns.
+
+acf(daily_returns$ADA, ylim = c(-0.06, 0.06))
+pacf(daily_returns$ADA)
+```
+
+```{r}
+save.image("dccgarch_finally.RData")
+```
+
+Removing the date column from returns
+
+```{r}
+# Starting timestamp
+
+start_date <- min(daily_returns$date)
+
+# End of the 3-year training period
+end_train <- start_date + lubridate::years(3)
+
+# Index of the last observation within the first 3 years
+train_end <- max(which(daily_returns$date < end_train))
+
+print(train_end)
+print(daily_returns[train_end,])
+
+# Convert to a data.frame-style subset
+returns1 <- daily_returns[ ,-1]
+
+```
+
+Fitting the garch model
+
+```{r}
+# Since the return series exhibited negligible linear serial dependence and autocorrelation, modeling the conditional mean using higher-order ARMA models was unlikely to improve forecasting performance. Consequently, an ARMA(0,0) specification is adopted.
+
+library(rugarch)
+library(rmgarch)
+
+model1 = ugarchspec(mean.model = list(armaOrder = c(0,0)), variance.model = list(garchOrder = c(1,1), model = "sGARCH"), distribution.model = "norm")
+
+modelspec1 = dccspec(uspec = multispec(replicate(5, model1)), dccOrder = c(1,1), distribution = "mvnorm")
+
+n_test = nrow(returns1) - train_end
+
+modelfit1 = dccfit(modelspec1, data = returns1, out.sample = n_test)
+
+print(modelfit1)
+
+```
+
+Fitting the garch model with student t
+
+```{r}
+# Since the return series exhibited negligible linear serial dependence and autocorrelation, modeling the conditional mean using higher-order ARMA models was unlikely to improve forecasting performance. Consequently, an ARMA(0,0) specification is adopted.
+
+library(rugarch)
+library(rmgarch)
+
+model2 = ugarchspec(mean.model = list(armaOrder = c(0,0)), variance.model = list(garchOrder = c(1,1), model = "sGARCH"), distribution.model = "std")
+
+modelspec2 = dccspec(uspec = multispec(replicate(5, model2)), dccOrder = c(1,1), distribution = "mvt")
+
+n_test = nrow(returns1) - train_end
+
+modelfit2 = dccfit(modelspec2, data = returns1, out.sample = n_test)
+
+print(modelfit2)
+
+```
+
+Fitting the garch model with skewed student t
+
+```{r}
+# Since the return series exhibited negligible linear serial dependence and autocorrelation, modeling the conditional mean using higher-order ARMA models was unlikely to improve forecasting performance. Consequently, an ARMA(0,0) specification is adopted.
+
+library(rugarch)
+library(rmgarch)
+
+model3 = ugarchspec(mean.model = list(armaOrder = c(0,0)), variance.model = list(garchOrder = c(1,1), model = "sGARCH"), distribution.model = "sstd")
+
+modelspec3 = dccspec(uspec = multispec(replicate(5, model3)), dccOrder = c(1,1), distribution = "mvt")
+
+n_test = nrow(returns1) - train_end
+
+modelfit3 = dccfit(modelspec3, data = returns1, out.sample = n_test)
+
+print(modelfit3)
+
+```
+
+```{r}
+# On the basis of lowest AIC, student t dist garch is the better model hence we adopt it.
+```
+
+
+```{r}
+library(rugarch)
+library(rmgarch)
+
+tune_dcc <- function(
+    returns,
+    realized_cov,
+    train_end,
+    val_end,
+    hyper_grid
+){
+  stopifnot(val_end > train_end)
+  val_length <- val_end - train_end
+  
+  n_assets <- ncol(returns)
+  
+  idx <- which(
+    upper.tri(
+        matrix(0, n_assets, n_assets),
+        diag = TRUE
+    ),
+    arr.ind = TRUE
+)
+  
+  element_names <- c(
+    "BTC",
+    "BTC_ETH",
+    "BTC_SOL",
+    "BTC_LTC",
+    "BTC_ADA",
+    "ETH",
+    "ETH_SOL",
+    "ETH_LTC",
+    "ETH_ADA",
+    "SOL",
+    "SOL_LTC",
+    "SOL_ADA",
+    "LTC",
+    "LTC_ADA",
+    "ADA"
+)
+  
+  results <- data.frame()
+  
+  best_rmse <- Inf
+  best_fit <- NULL
+  best_spec <- NULL
+  
+  for(k in seq_len(nrow(hyper_grid))){
+    arma <- c(
+    hyper_grid$arma_p[k],
+    hyper_grid$arma_q[k]
+)
+    
+    garch <- c(
+    hyper_grid$garch_p[k],
+    hyper_grid$garch_q[k]
+)
+    
+    dist <- as.character(hyper_grid$univariate_dist[k])
+    
+    mv_dist <- as.character(hyper_grid$multivariate_dist[k])
+    
+    cat(
+    "\nModel", k, "of", nrow(hyper_grid), "\n",
+    "ARMA(", arma[1], ",", arma[2], ") ",
+    "GARCH(", garch[1], ",", garch[2], ") ",
+    "Uni:", dist,
+    " Multi:", mv_dist, "\n"
+)
+    
+    uspec <- try(
+      ugarchspec(
+        mean.model = list(
+          armaOrder = arma
+        ),
+        variance.model = list(
+          model = "sGARCH",
+          garchOrder = garch
+        ),
+        distribution.model = dist
+      ),
+silent = TRUE
+)
+if(inherits(uspec, "try-error")){
+    cat("ugarchspec failed for model", k, "\n")
+    print(uspec)
+    next
+}
+    dspec <- try(
+      dccspec(
+        uspec = multispec(
+          replicate(
+            n_assets,
+            uspec,
+            simplify = FALSE
+          )
+        ),
+        dccOrder = c(1,1),
+        distribution = mv_dist
+      ),
+silent = TRUE
+)
+    if(inherits(dspec, "try-error")){
+    cat("dccspec failed for model", k, "\n")
+    print(dspec)
+    next
+    }
+    
+    solvers <- c("hybrid", "solnp", "nlminb", "gosolnp")
+
+fit <- NULL
+
+for(solver in solvers){
+
+  tmp <- try(
+    suppressWarnings(
+      dccfit(
+        dspec,
+        data = returns,
+        out.sample = val_length,
+        solver = solver
+      )
+    ),
+    silent = TRUE
+  )
+
+  if(inherits(tmp, "try-error"))
+    next
+
+  # Did we actually get a DCCfit object?
+  if(!inherits(tmp, "DCCfit"))
+    next
+
+  fit <- tmp
+  cat("Converged using", solver, "\n")
+  break
+}
+
+if(is.null(fit)){
+  cat("dccfit failed with all solvers for model", k, "\n")
+  next
+}
+    
+    fcst <- try(
+      dccforecast(
+        fit,
+        n.ahead = 1,
+        n.roll = val_length - 1
+      ),
+silent = TRUE
+)
+    
+    if(inherits(fcst, "try-error")){
+    cat("dccforecast failed for model", k, "\n")
+    print(fcst)
+    next
+    }
+    fcov <- rcov(fcst)
+    
+    if(length(fcov) != val_length)
+    next
+    if(length(fcov) != val_length){
+    cat("Forecast length mismatch\n")
+    next
+    }
+    
+    rmse_elements <- numeric(nrow(idx))
+    
+    for(e in seq_len(nrow(idx))){
+      i <- idx[e,1]
+      j <- idx[e,2]
+      
+      pred <- sapply(fcov, function(H) H[i,j,1])
+      
+      truth <- sapply(realized_cov[(train_end+1):val_end],function(H) H[i,j])
+      
+      rmse_elements[e] <- sqrt(mean((truth - pred)^2)
+)
+    }
+        avg_rmse <- mean(rmse_elements)
+
+    row <- data.frame(
+      arma_p = arma[1],
+      arma_q = arma[2],
+      garch_p = garch[1],
+      garch_q = garch[2],
+      univariate_dist = dist,
+      multivariate_dist = mv_dist,
+      rmse = avg_rmse,
+      stringsAsFactors = FALSE
+    )
+
+    for(e in seq_along(element_names)){
+      row[[element_names[e]]] <- rmse_elements[e]
+    }
+
+    results <- rbind(results, row)
+
+    if(avg_rmse < best_rmse){
+
+      best_rmse <- avg_rmse
+
+      best_fit <- fit
+
+      best_spec <- list(
+        arma = arma,
+        garch = garch,
+        univariate_dist = dist,
+        multivariate_dist = mv_dist,
+        rmse = avg_rmse,
+        rmse_elements = setNames(
+          rmse_elements,
+          element_names
+        )
+      )
+    }
+
+  }
+
+  if(nrow(results) == 0){
+    stop("No model was successfully fitted.")
+  }
+
+  results <- results[order(results$rmse), ]
+
+  return(
+    list(
+      best_spec = best_spec,
+      best_fit = best_fit,
+      leaderboard = results
+    )
+  )
+}
+    
+```
+
+
+Hyper Par grid
+
+```{r}
+arma_grid <- expand.grid(
+  arma_p = 0:2,
+  arma_q = 0:2
+)
+
+garch_grid <- expand.grid(
+  garch_p = 1:4,
+  garch_q = 1:4
+)
+
+hyper_grid <- merge(arma_grid, garch_grid, by = NULL)
+
+hyper_grid <- merge(
+  hyper_grid,
+  expand.grid(
+    univariate_dist = c("norm", "std", "sstd"),
+    multivariate_dist = c("mvnorm", "mvt")
+  ),
+  by = NULL
+)
+
+nrow(hyper_grid)
+
+returns_tune = daily_returns
+
+returns_tune <- returns_tune[, c("BTC", "ETH", "SOL", "LTC", "ADA")]
+
+realized_cov_tune <- cov_matrices[1:1460]
+
+```
+
+Tuning DCC GARCH
+
+```{r}
+
+dcc_result = tune_dcc(
+        returns = returns_tune,
+        realized_cov = realized_cov_tune,
+        train_end = 1095,
+        val_end = 1460,
+        hyper_grid = hyper_grid
+    )
+
+```
+```{r}
+
+save.image("dcc_garch_result.RData")
+
+```
+
+
+```{r}
+# $best_spec
+# $best_spec$arma
+# [1] 6 7
+#
+# $best_spec$garch
+# [1] 1 1
+#
+# $best_spec$univariate_dist
+# [1] "norm"
+#
+# $best_spec$multivariate_dist
+# [1] "mvt"
+#
+# $best_spec$rmse
+# [1] 0.00222791
+#
+# $best_spec$rmse_elements
+#         BTC     BTC_ETH     BTC_SOL     BTC_LTC     BTC_ADA         ETH
+# 0.001219991 0.001287016 0.002145206 0.001648498 0.002112180 0.004068356
+#     ETH_SOL     ETH_LTC     ETH_ADA         SOL     SOL_LTC     SOL_ADA
+# 0.001227120 0.001691537 0.002277476 0.003185632 0.001382556 0.001885156
+#         LTC     LTC_ADA         ADA
+# 0.002706933 0.002466793 0.004114206
+#
+# $best_fit
+#
+# *---------------------------------*
+# *          DCC GARCH Fit          *
+# *---------------------------------*
+#
+# Distribution         :  mvt
+# Model                :  DCC(1,1)
+# No. Parameters       :  98
+# [VAR GARCH DCC UncQ] : [0+85+3+10]
+# No. Series           :  5
+# No. Obs.             :  1095
+# Log-Likelihood       :  30092
+# Av.Log-Likelihood    :  27.48
+#
+# Optimal Parameters
+# -----------------------------------
+# ...
+# Information Criteria
+# ---------------------
+# Akaike       -54.784
+# Bayes        -54.336
+# Shibata      -54.798
+# Hannan-Quinn -54.614
+#
+# Elapsed time : 21.44143
+#
+# $leaderboard
+```
+
+DCC Forecast on the best pars
+
+```{r}
+#dcc(2,2) dcc(1,1) garch(15,17) garch(5,7) garch(1,1)
+library(rugarch)
+library(rmgarch)
+
+# Best specification obtained from tuning
+
+
+uspec <- ugarchspec(
+  mean.model = list(
+    armaOrder = c(2, 2)
+  ),
+  variance.model = list(
+    model = "sGARCH",
+    garchOrder = c(1, 2)
+  ),
+  distribution.model = "norm"
+)
+
+dspec <- dccspec(
+  uspec = multispec(
+    replicate(
+      5,
+      uspec,
+      simplify = FALSE
+    )
+  ),
+  dccOrder = c(1, 1),
+  distribution = "mvt"
+)
+
+
+returns1 <- daily_returns[, -1]
+
+
+# Fit model
+
+
+dcc_fit <- dccfit(
+  dspec,
+  data = returns1,
+  out.sample = 731
+)
+
+
+# One-step rolling forecasts for the test period
+
+
+dcc_fcst <- dccforecast(
+  dcc_fit,
+  n.ahead = 1,
+  n.roll = 730
+)
+
+# Forecast covariance matrices
+
+forecast_cov <- rcov(dcc_fcst)
+
+length(forecast_cov)
+
+forecast_cov[[1]]
+
+```
+
+```{r}
+
+dcc_fcst <- dccforecast(
+    modelfit2,
+    n.ahead = 1,
+    n.roll  = n_test - 1
+)
+
+```
+
+Variance Eval
+
+```{r}
+library(jsonlite)
+
+asset_names <- c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+# Actual realized covariance matrices (days 1461-1826)
+actual_matrices <- cov_matrices[1461:1826]
+
+# Forecast covariance matrices (days 1096-1826)
+fcov_daily <- rcov(dcc_fcst)
+
+# Keep only forecasts for days 1461-1826
+fcov_daily <- fcov_daily[366:731]
+
+results <- data.frame()
+
+for(i in seq_along(asset_names)) {
+
+  actual <- sapply(actual_matrices, function(x) x[i, i])
+
+  forecast <- sapply(fcov_daily, function(H) H[i, i, 1])
+
+  cat("Asset:", asset_names[i], "\n")
+  cat("Length actual:", length(actual), "\n")
+  cat("Length forecast:", length(forecast), "\n")
+
+  stopifnot(length(actual) == length(forecast))
+
+  mse <- mean((actual - forecast)^2)
+  mae <- mean(abs(actual - forecast))
+
+  r2 <- 1 -
+    sum((actual - forecast)^2) /
+    sum((actual - mean(actual))^2)
+
+  model <- lm(actual ~ forecast)
+
+  results <- rbind(
+    results,
+    data.frame(
+      Asset = asset_names[i],
+      MSE = mse,
+      MAE = mae,
+      R2 = r2,
+      alpha = coef(model)[1],
+      beta = coef(model)[2],
+      R2_MZ = summary(model)$r.squared
+    )
+  )
+}
+
+print(results)
+
+write_json(
+  results,
+  path = "variance_DCC_GARCH_11.json",
+  pretty = TRUE,
+  auto_unbox = TRUE
+)
+```
+
+Covariance Evaluation
+
+```{r}
+library(jsonlite)
+
+assets <- c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+# -------------------------------------------------------
+# Actual daily realized covariance matrices (days 1461-1826)
+# -------------------------------------------------------
+
+actual_matrices <- cov_matrices[1461:1826]
+
+# -------------------------------------------------------
+# DCC-GARCH covariance forecasts
+# -------------------------------------------------------
+
+fcov_daily <- rcov(dcc_fcst)
+
+# Keep only forecasts for days 1461-1826
+fcov_daily <- fcov_daily[366:731]
+
+cat("Actual days:", length(actual_matrices), "\n")
+cat("Forecast days:", length(fcov_daily), "\n")
+
+# -------------------------------------------------------
+# Covariance evaluation
+# -------------------------------------------------------
+
+pairs <- list(
+  c(1,2), c(1,3), c(1,4), c(1,5),
+  c(2,3), c(2,4), c(2,5),
+  c(3,4), c(3,5),
+  c(4,5)
+)
+
+results <- data.frame()
+
+for(pair in pairs){
+
+  i <- pair[1]
+  j <- pair[2]
+
+  # Actual realized covariance
+  y_true <- sapply(actual_matrices, function(x) x[i, j])
+
+  # DCC-GARCH covariance forecast
+  y_pred <- sapply(fcov_daily, function(H) H[i, j, 1])
+
+  keep <- complete.cases(y_true, y_pred)
+
+  y_true <- y_true[keep]
+  y_pred <- y_pred[keep]
+
+  cat(
+    assets[i], "/", assets[j], "\n",
+    "Actual:", length(y_true),
+    "Forecast:", length(y_pred), "\n"
+  )
+
+  mse <- mean((y_true - y_pred)^2)
+
+  mae <- mean(abs(y_true - y_pred))
+
+  r2_score <-
+    1 -
+    sum((y_true - y_pred)^2) /
+    sum((y_true - mean(y_true))^2)
+
+  model <- lm(y_true ~ y_pred)
+
+  alpha <- coef(model)[1]
+  beta  <- coef(model)[2]
+
+  r2_mz <- summary(model)$r.squared
+
+  results <- rbind(
+    results,
+    data.frame(
+      Pair = paste0(assets[i], "/", assets[j]),
+      MSE = mse,
+      MAE = mae,
+      R2_score = r2_score,
+      alpha = alpha,
+      beta = beta,
+      R2_MZ = r2_mz
+    )
+  )
+}
+
+print(results)
+
+write_json(
+  results,
+  path = "covariance_DCC_GARCH_daily_1461_1826.json",
+  pretty = TRUE,
+  auto_unbox = TRUE
+)
+```
+
+```{r}
+
+dcc_forecast = forecast_cov
+
+# save(svr_forecast, file = "svr_forecasts_complete_1096.RData")
+
+write.csv( dcc_forecast, file = "dcc_forecasts_python_1096.csv", row.names = FALSE)
+
+```
+
+```{r}
+
+save.image("models_dcc_result_final.RData")
+
+```
+
+Interpretation of the DCC GARCH model
+
+```{r}
+
+# alpha 1 short run persistence of variance
+# beta 1 long run persistence of variance
+
+# dcc a1 short run persistence of correlation
+# dcc b1 long run persistence of correlation
+
+# dcc a1 + dcc b1 if close to 1 correlation is persistent
+
+```
+
+Manual forecasting
+
+```{r}
+
+
+model <- modelfit3@model
+
+umodel <- model$umodel
+
+m <- dim(umodel$modelinc)[2]
+
+if(model$modelinc[1] > 0){
+    zdata <- varxfilter(
+        model$modeldata$data,
+        p      = model$modelinc[1],
+        Bcoef  = model$varcoef,
+        exogen = model$modeldata$mexdata,
+        postpad = c("constant")
+    )$xresiduals
+} else {
+    zdata <- model$modeldata$data
+}
+
+fpars <- lapply(1:m, function(i)
+    model$mpars[
+        model$midx[, i] == 1,
+        i
+    ]
+)
+
+mspec <- rmgarch:::.makemultispec(
+    umodel$modelinc,
+    umodel$modeldesc$vmodel,
+    umodel$modeldesc$vsubmodel,
+    umodel$modeldata$mexdata,
+    umodel$modeldata$vexdata,
+    umodel$start.pars,
+    fpars,
+    NULL
+)
+
+# Refiltering like dccforecast()
+
+library(xts)
+
+Data <- modelfit3@model$modeldata$data
+
+filterlist <- multifilter(
+    multifitORspec = mspec,
+    data = xts(
+        Data,
+        modelfit3@model$modeldata$index
+    ),
+    out.sample = 0,
+    n.old = modelfit3@model$modeldata$T
+)
+
+sig <- sigma(filterlist)
+
+res <- residuals(filterlist)
+
+stdresid <- res / sig
+
+print(head(stdresid))
+
+print(head(modelfit3@mfit$stdresid))
+
+n <- nrow(modelfit3@mfit$stdresid)
+
+print(max(abs(
+    stdresid[1:n, ] -
+    modelfit3@mfit$stdresid
+)))
+
+Qbar <- cov(stdresid[1:train_end, ])
+
+z <- matrix(stdresid[train_end, ], ncol = 1)
+
+# Extract model parameters
+
+coef_fit <- coef(modelfit3)
+
+asset_names <- c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+fixed_uspec <- multispec(
+    lapply(asset_names, function(asset){
+
+        ugarchspec(
+            mean.model = list(armaOrder = c(0,0)),
+            variance.model = list(
+                model = "sGARCH",
+                garchOrder = c(1,1)
+            ),
+            distribution.model = "sstd",
+            fixed.pars = list(
+                mu     = coef_fit[paste0("[", asset, "].mu")],
+                omega  = coef_fit[paste0("[", asset, "].omega")],
+                alpha1 = coef_fit[paste0("[", asset, "].alpha1")],
+                beta1  = coef_fit[paste0("[", asset, "].beta1")],
+                skew   = coef_fit[paste0("[", asset, "].skew")],
+                shape  = coef_fit[paste0("[", asset, "].shape")]
+            )
+        )
+    })
+)
+
+fixed_dccspec <- dccspec(
+    uspec = fixed_uspec,
+    dccOrder = c(1,1),
+    distribution = "mvt",
+    fixed.pars = list(
+        dcca1 = coef_fit["[Joint]dcca1"],
+        dccb1 = coef_fit["[Joint]dccb1"],
+        mshape = coef_fit["[Joint]mshape"]
+    )
+)
+
+
+
+#mu <- as.numeric(coef_fit[grep("\\.mu$", names(coef_fit))])
+
+#omega <- as.numeric(coef_fit[grep("\\.omega$", names(coef_fit))])
+
+#alpha <- as.numeric(coef_fit[grep("alpha1$", names(coef_fit))])
+
+#beta <- as.numeric(coef_fit[grep("beta1$", names(coef_fit))])
+
+a <- as.numeric(coef_fit["[Joint]dcca1"])
+
+b <- as.numeric(coef_fit["[Joint]dccb1"])
+
+# Initial filtered state (exactly as dccforecast)
+
+# Unconditional covariance of standardized residuals
+T <- dim(modelfit3@mfit$H)[3]
+
+Qbar <- cov(stdresid[1:T, ])
+
+# Initial GARCH state
+h <- as.numeric(sig[train_end, ]^2)
+
+eps <- as.numeric(res[train_end, ])
+
+# Initial standardized residual
+z <- matrix(
+    as.numeric(stdresid[train_end, ]),
+    ncol = 1
+)
+
+# Initial DCC state
+Qall <- rcor(modelfit3, type = "Q")
+
+Qstart <- Qall[, , dim(Qall)[3], drop = FALSE]
+
+Q <- Qstart[, , 1]
+
+Q <- Qstart[, , 1]
+
+# Forecast storage
+
+k <- ncol(returns1)
+
+fcov_matrices <- array(
+  NA_real_,
+  dim = c(k, k, n_test)
+)
+
+cat("Residual difference:\n")
+res_filter <- as.matrix(residuals(filterlist))
+res_fit <- as.matrix(residuals(modelfit3))
+
+n <- nrow(res_fit)
+
+print(max(abs(
+    res_filter[1:n, ] - res_fit
+)))
+
+cat("Sigma difference:\n")
+sig_filter <- as.matrix(sigma(filterlist))
+sig_fit <- as.matrix(sigma(modelfit3))
+
+n <- nrow(sig_fit)
+
+print(max(abs(
+    sig_filter[1:n, ] - sig_fit
+)))
+
+cat("Stdresid difference:\n")
+std_filter <- as.matrix(stdresid)
+std_fit <- as.matrix(modelfit3@mfit$stdresid)
+
+n <- nrow(std_fit)
+
+print(dim(std_filter))
+print(dim(std_fit))
+
+print(max(abs(
+    std_filter[1:n, ] - std_fit
+)))
+
+cat("Q difference:\n")
+print(max(abs(
+    Q -
+    modelfit3@mfit$Q[[train_end]]
+)))
+
+# Sequential one-step forecasting
+
+for(i in seq_len(n_test)){
+
+  # GARCH update
+
+  h_new <- as.numeric(omega + alpha * eps^2 + beta * h)
+
+  # DCC update
+
+  Q_new <-
+    (1 - a - b) * Qbar +
+    a * tcrossprod(z) +
+    b * Q
+
+  # Correlation matrix
+
+  invsd <- 1 / sqrt(diag(Q_new))
+
+  A <- diag(invsd)
+
+  R_new <- A %*% Q_new %*% A
+
+  # Covariance matrix
+
+  D <- diag(sqrt(h_new))
+
+  H_new <- D %*% R_new %*% D
+
+  fcov_matrices[,,i] <- H_new
+
+  # Update with observed return
+
+  r_new <- as.numeric(
+    returns1[
+      train_end + i,
+    ]
+  )
+
+  eps <- r_new - mu
+
+  z <- matrix(
+    as.numeric(eps / sqrt(h_new)),
+    ncol = 1
+)
+
+  # Update state
+
+  h <- h_new
+
+  Q <- Q_new
+}
+
+```
+
+```{r}
+save.image("Garch_11_forecast_complete.RData")
+```
+
+```{r}
+
+test_rolls <- c(0, 1, 10, 100, 200, 300, 400, 500)
+
+dcc_test <- dccforecast(
+    modelfit3,
+    n.ahead = 1,
+    n.roll = max(test_rolls)
+)
+```
+
+
+```{r}
+
+H_dcc <- rcov(dcc_test)
+
+for(i in c(1, 10, 100, 200, 300, 400, 500)){
+
+    H_pkg <- H_dcc[[i]][,,1]
+    H_manual <- fcov_matrices[,,i]
+
+    abs_diff <- max(abs(H_pkg - H_manual))
+
+    rel_diff <- abs_diff / max(abs(H_pkg))
+
+    cat("Step:", i, "\n")
+    cat("Absolute:", abs_diff, "\n")
+    cat("Relative:", rel_diff, "\n\n")
+}
+```
+
+Reconstructing daily covariance matrix from 1 minute covariance matrix
+
+```{r}
+# Taking last forecast for each day
+
+minutes_per_day <- 1440
+n_days <- dim(fcov_matrices)[3] / minutes_per_day
+
+fcov_daily <- array(
+  0,
+  dim = c(5, 5, n_days)
+)
+
+for(day in seq_len(n_days)){
+
+    idx <- ((day - 1) * minutes_per_day + 1):(day * minutes_per_day)
+
+    fcov_daily[, , day] <-
+        apply(fcov_matrices[, , idx], c(1, 2), sum)
+}
+
+```
+
+RMSE matrix
+
+```{r}
+## Actual covariance matrices
+
+actual_matrices <- cov_matrices[1096:1826]
+
+## Number of assets
+
+n_assets <- ncol(actual_matrices[[1]])
+
+asset_names <- colnames(actual_matrices[[1]])
+
+## Store RMSE
+
+rmse_matrix <- matrix(
+  0,
+  nrow = n_assets,
+  ncol = n_assets,
+  dimnames = list(asset_names, asset_names)
+)
+
+## Compute RMSE for every variance/covariance series
+
+for(i in 1:n_assets){
+
+  for(j in 1:n_assets){
+
+    pred_series <- fcov_daily[i, j, ]
+
+    actual_series <- sapply(
+      actual_matrices,
+      function(x) x[i, j]
+    )
+
+    rmse_matrix[i, j] <- sqrt(
+      mean((pred_series - actual_series)^2)
+    )
+
+  }
+
+}
+
+## Display RMSE
+
+print(rmse_matrix)
+```
+
+Evaluation of variance prediction for the model via RMSE hyperparameter tuning
+
+```{r}
+library(jsonlite)
+
+asset_names <- c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+# Actual daily covariance matrices
+actual_matrices <- cov_matrices[1096:1826]
+
+# Number of minutes per day
+minutes_per_day <- 1440
+
+# Number of forecast days
+n_days <- length(actual_matrices)
+
+# Convert minute forecasts to daily forecasts (First minute forecast of each day)
+
+results <- data.frame()
+
+for(i in 1:5){
+
+  actual <- sapply(
+    actual_matrices,
+    function(x) x[i, i]
+  )
+
+  forecast <- fcov_daily[i, i, ]
+  
+  cat("Asset:", asset_names[i], "\n")
+cat("Length actual:", length(actual), "\n")
+cat("Length forecast:", length(forecast), "\n")
+cat("NAs in forecast:", sum(is.na(forecast)), "\n")
+
+  mse <- mean((actual - forecast)^2)
+
+  mae <- mean(abs(actual - forecast))
+
+  r2 <- 1 -
+    sum((actual - forecast)^2) /
+    sum((actual - mean(actual))^2)
+
+  model <- lm(actual ~ forecast)
+
+  alpha <- coef(model)[1]
+
+  beta <- coef(model)[2]
+
+  r2_mz <- summary(model)$r.squared
+
+  results <- rbind(
+    results,
+    data.frame(
+      Asset = asset_names[i],
+      MSE = mse,
+      MAE = mae,
+      R2 = r2,
+      alpha = alpha,
+      beta = beta,
+      R2_MZ = r2_mz
+    )
+  )
+
+}
+
+print(results)
+
+write_json(
+  results,
+  path = "variance_GARCH_11_complete_1096.json",
+  pretty = TRUE,
+  auto_unbox = TRUE
+)
+```
+
+Evaluation of covariance prediction for the model via RMSE hyperparameter tuning
+
+```{r}
+library(jsonlite)
+
+assets <- c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+# -------------------------------------------------------
+# Actual daily realized covariance matrices (days 1461-1826)
+# -------------------------------------------------------
+
+actual_matrices <- cov_matrices[1461:1826]
+
+# -------------------------------------------------------
+# DCC-GARCH covariance forecasts
+# -------------------------------------------------------
+
+fcov_daily <- rcov(dcc_fcst)
+
+# Keep only forecasts for days 1461-1826
+fcov_daily <- fcov_daily[366:731]
+
+cat("Actual days:", length(actual_matrices), "\n")
+cat("Forecast days:", length(fcov_daily), "\n")
+
+# -------------------------------------------------------
+# Covariance evaluation
+# -------------------------------------------------------
+
+pairs <- list(
+  c(1,2), c(1,3), c(1,4), c(1,5),
+  c(2,3), c(2,4), c(2,5),
+  c(3,4), c(3,5),
+  c(4,5)
+)
+
+results <- data.frame()
+
+for(pair in pairs){
+
+  i <- pair[1]
+  j <- pair[2]
+
+  # Actual realized covariance
+  y_true <- sapply(actual_matrices, function(x) x[i, j])
+
+  # DCC-GARCH covariance forecast
+  y_pred <- sapply(fcov_daily, function(H) H[i, j, 1])
+
+  keep <- complete.cases(y_true, y_pred)
+
+  y_true <- y_true[keep]
+  y_pred <- y_pred[keep]
+
+  cat(
+    assets[i], "/", assets[j], "\n",
+    "Actual:", length(y_true),
+    "Forecast:", length(y_pred), "\n"
+  )
+
+  mse <- mean((y_true - y_pred)^2)
+
+  mae <- mean(abs(y_true - y_pred))
+
+  r2_score <-
+    1 -
+    sum((y_true - y_pred)^2) /
+    sum((y_true - mean(y_true))^2)
+
+  model <- lm(y_true ~ y_pred)
+
+  alpha <- coef(model)[1]
+  beta  <- coef(model)[2]
+
+  r2_mz <- summary(model)$r.squared
+
+  results <- rbind(
+    results,
+    data.frame(
+      Pair = paste0(assets[i], "/", assets[j]),
+      MSE = mse,
+      MAE = mae,
+      R2_score = r2_score,
+      alpha = alpha,
+      beta = beta,
+      R2_MZ = r2_mz
+    )
+  )
+}
+
+print(results)
+
+write_json(
+  results,
+  path = "covariance_DCC_GARCH_daily_1461_1826.json",
+  pretty = TRUE,
+  auto_unbox = TRUE
+)
+```
+
+Exporting the forecasted data for plotting
+
+```{r}
+
+garch_forecast = fcov_matrices
+
+# save(garch_forecast, file = "garch_11_forecasts_complete_1096.RData")
+
+write.csv( garch_forecast, file = "garch_forecasts_python_1096.csv", row.names = FALSE)
+
+```
+
+```{r}
+save.image("garch_complete_1096.RData")
+```
+
+Residual Plots
+
+
+######################################################################################
+
+```{r}
+res_s11 = test_result_s11$actual - test_result_s11$predictions
+res_s12 = test_result_s12$actual - test_result_s12$predictions 
+res_s13 = test_result_s13$actual - test_result_s13$predictions
+res_s14 = test_result_s14$actual - test_result_s14$predictions 
+res_s15 = test_result_s15$actual - test_result_s15$predictions 
+
+res_s22 = test_result_s22$actual - test_result_s22$predictions 
+res_s23 = test_result_s23$actual - test_result_s23$predictions 
+res_s24 = test_result_s24$actual - test_result_s24$predictions 
+res_s25 = test_result_s25$actual - test_result_s25$predictions 
+
+res_s33 = test_result_s33$actual - test_result_s33$predictions 
+res_s34 = test_result_s34$actual - test_result_s34$predictions 
+res_s35 = test_result_s35$actual - test_result_s35$predictions 
+
+res_s44 = test_result_s44$actual - test_result_s44$predictions 
+res_s45 = test_result_s45$actual - test_result_s45$predictions 
+
+res_s55 = test_result_s55$actual - test_result_s55$predictions
+
+```
+
+Residual Plots
+
+
+Bitcoin
+
+```{r}
+plot(test_result_s11$actual, res_s11,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+BTC/ETH plot
+```{r}
+plot(test_result_s12$actual, res_s12,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+
+BTC/SOL plot
+```{r}
+plot(test_result_s13$actual, res_s13,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+BTC/LTC plot
+```{r}
+plot(test_result_s14$actual, res_s14,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+BTC/ADA plot
+```{r}
+plot(test_result_s15$actual, res_s15,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH plot
+```{r}
+plot(test_result_s22$actual, res_s22,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH/SOL plot
+```{r}
+plot(test_result_s23$actual, res_s23,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH/LTC plot
+```{r}
+plot(test_result_s24$actual, res_s24,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH/ADA plot
+```{r}
+plot(test_result_s25$actual, res_s25,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+SOL plot
+```{r}
+plot(test_result_s33$actual, res_s33,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+SOL/LTC plot
+```{r}
+plot(test_result_s34$actual, res_s34,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+SOL/ADA plot
+```{r}
+plot(test_result_s35$actual, res_s35,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+LTC plot
+```{r}
+plot(test_result_s44$actual, res_s44,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+LTC/ADA plot
+```{r}
+plot(test_result_s45$actual, res_s45,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ADA plot
+```{r}
+plot(test_result_s55$actual, res_s55,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+
+```
+
+```{r}
+library(rugarch)
+library(rmgarch)
+
+
+model <- modelfit3@model
+
+umodel <- model$umodel
+
+m <- dim(umodel$modelinc)[2]
+
+if(model$modelinc[1] > 0){
+    zdata <- varxfilter(
+        model$modeldata$data,
+        p      = model$modelinc[1],
+        Bcoef  = model$varcoef,
+        exogen = model$modeldata$mexdata,
+        postpad = c("constant")
+    )$xresiduals
+} else {
+    zdata <- model$modeldata$data
+}
+
+fpars <- lapply(1:m, function(i)
+    model$mpars[
+        model$midx[, i] == 1,
+        i
+    ]
+)
+
+mspec <- rmgarch:::.makemultispec(
+    umodel$modelinc,
+    umodel$modeldesc$vmodel,
+    umodel$modeldesc$vsubmodel,
+    umodel$modeldata$mexdata,
+    umodel$modeldata$vexdata,
+    umodel$start.pars,
+    fpars,
+    NULL
+)
+
+# Refiltering like dccforecast()
+
+library(xts)
+
+Data <- modelfit3@model$modeldata$data
+
+filterlist <- multifilter(
+    multifitORspec = mspec,
+    data = xts(
+        Data,
+        modelfit3@model$modeldata$index
+    ),
+    out.sample = 0,
+    n.old = modelfit3@model$modeldata$T
+)
+
+sig <- sigma(filterlist)
+
+res <- residuals(filterlist)
+
+stdresid <- res / sig
+
+print(head(stdresid))
+
+print(head(modelfit3@mfit$stdresid))
+
+n <- nrow(modelfit3@mfit$stdresid)
+
+print(max(abs(
+    stdresid[1:n, ] -
+    modelfit3@mfit$stdresid
+)))
+
+z <- matrix(stdresid[train_end, ], ncol = 1)
+
+# Extract model parameters
+
+coef_fit <- coef(modelfit3)
+
+asset_names <- c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+fixed_uspec <- multispec(
+    lapply(asset_names, function(asset){
+
+        ugarchspec(
+            mean.model = list(armaOrder = c(0,0)),
+            variance.model = list(
+                model = "sGARCH",
+                garchOrder = c(1,1)
+            ),
+            distribution.model = "sstd",
+            fixed.pars = list(
+    mu     = unname(coef_fit[paste0("[", asset, "].mu")]),
+    omega  = unname(coef_fit[paste0("[", asset, "].omega")]),
+    alpha1 = unname(coef_fit[paste0("[", asset, "].alpha1")]),
+    beta1  = unname(coef_fit[paste0("[", asset, "].beta1")]),
+    skew   = unname(coef_fit[paste0("[", asset, "].skew")]),
+    shape  = unname(coef_fit[paste0("[", asset, "].shape")])
+)
+        )
+    })
+)
+
+fixed_dccspec <- dccspec(
+    uspec = fixed_uspec,
+    dccOrder = c(1,1),
+    distribution = "mvt",
+    fixed.pars = list(
+        dcca1 = coef_fit["[Joint]dcca1"],
+        dccb1 = coef_fit["[Joint]dccb1"],
+        mshape = coef_fit["[Joint]mshape"]
+    )
+)
+
+mu <- as.numeric(coef_fit[grep("\\.mu$", names(coef_fit))])
+
+omega <- as.numeric(coef_fit[grep("\\.omega$", names(coef_fit))])
+
+alpha <- as.numeric(coef_fit[grep("alpha1$", names(coef_fit))])
+
+beta <- as.numeric(coef_fit[grep("beta1$", names(coef_fit))])
+
+a <- as.numeric(coef_fit["[Joint]dcca1"])
+
+b <- as.numeric(coef_fit["[Joint]dccb1"])
+
+T <- dim(modelfit3@mfit$H)[3]
+
+Qbar <- cov(stdresid[1:T, ])
+
+# Forecast storage
+
+k <- ncol(returns1)
+
+fcov_daily <- array(
+    NA_real_,
+    dim = c(k,k,n_days)
+)
+
+cat("Residual difference:\n")
+res_filter <- as.matrix(residuals(filterlist))
+res_fit <- as.matrix(residuals(modelfit3))
+
+n <- nrow(res_fit)
+
+print(max(abs(
+    res_filter[1:n, ] - res_fit
+)))
+
+cat("Sigma difference:\n")
+sig_filter <- as.matrix(sigma(filterlist))
+sig_fit <- as.matrix(sigma(modelfit3))
+
+n <- nrow(sig_fit)
+
+print(max(abs(
+    sig_filter[1:n, ] - sig_fit
+)))
+
+cat("Stdresid difference:\n")
+std_filter <- as.matrix(stdresid)
+std_fit <- as.matrix(modelfit3@mfit$stdresid)
+
+n <- nrow(std_fit)
+
+print(dim(std_filter))
+print(dim(std_fit))
+
+print(max(abs(
+    std_filter[1:n, ] - std_fit
+)))
+
+
+# Sequential one-step forecasting
+
+minutes_per_day <- 1440
+
+forecast_minutes <- nrow(returns1) - train_end
+
+n_days <- ceiling(forecast_minutes /minutes_per_day)
+
+fcov_daily <- array(
+    NA_real_,
+    dim = c(k, k, n_days)
+)
+
+minute_end <- train_end
+
+h <- as.numeric(sig[minute_end, ]^2)
+
+eps <- as.numeric(res[minute_end, ])
+
+z <- matrix(
+    as.numeric(stdresid[minute_end, ]),
+    ncol = 1
+)
+
+Q <- modelfit3@mfit$Q[[train_end]]
+
+for(day in 1:n_days){
+
+
+    # ===================================
+    # 1. Forecast the complete next day
+    # ===================================
+
+    Hday <- matrix(0,k,k)
+
+
+    h_temp <- h
+    Q_temp <- Q
+
+
+    for(m in 1:minutes_per_day){
+
+
+        # GARCH multi-step forecast
+
+        h_temp <- omega + (alpha+beta)*h_temp
+
+
+
+        # DCC multi-step forecast
+        
+        A <- diag(
+            1/sqrt(diag(Q_temp))
+        )
+
+        R_temp <- A %*% Q_temp %*% A
+
+        Q_temp <- (1-a-b)*Qbar +
+          a*R_temp +
+          b*Q_temp
+
+
+
+        # Convert Q to correlation
+
+        
+
+
+
+        # Convert to covariance
+
+        D <- diag(
+            sqrt(h_temp)
+        )
+
+
+        H_temp <- D %*% R_temp %*% D
+
+
+        # Add minute covariance
+
+        Hday <- Hday + H_temp
+
+    }
+
+
+    # Store daily realized covariance forecast
+
+    fcov_daily[,,day] <- Hday
+
+
+
+    # ===================================
+    # 2. Update model using actual day data
+    # ===================================
+
+
+    minute_start <- train_end +
+                    (day-1)*minutes_per_day + 1
+
+
+    minute_end <- min(
+        minute_start + minutes_per_day - 1,
+        nrow(returns1)
+    )
+
+
+    for(t in minute_start:minute_end){
+
+
+        r_new <- as.numeric(
+            returns1[t,]
+        )
+
+
+        eps <- r_new - mu
+
+
+
+        # Update GARCH
+
+        h <- omega +
+             alpha*eps^2 +
+             beta*h
+
+
+
+        # Update standardized residual
+
+        z <- matrix(
+            eps/sqrt(h),
+            ncol=1
+        )
+
+
+
+        # Update DCC
+
+        Q <- (1-a-b)*Qbar +
+             a*tcrossprod(z) +
+             b*Q
+
+    }
+}
+```

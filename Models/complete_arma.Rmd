@@ -1,0 +1,1306 @@
+---
+title: "Covariance Matrix Forcasting"
+author: "Vaibhav Bhatt"
+date: "2026-07-24"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Taking data from csv for 5 year cryptocurrency
+
+```{r}
+
+# save.image(file = "C:/Users/YourName/Documents/workspace.RData")
+# load("workspace.RData")
+
+# BTC
+df_btc = read.csv("BTC_5.csv")
+
+# ETH
+df_eth = read.csv("ETH_5.csv")
+
+# SOL
+df_sol = read.csv("SOL_5.csv")
+
+# LTC
+df_ltc = read.csv("LTC_5.csv")
+
+# ADA
+df_ada = read.csv("ADA_5.csv")
+
+```
+
+
+Creating a merged database with timestamp and closing prices
+```{r}
+
+btc = data.frame(timestamp = df_btc$timestamp, BTC = df_btc$close)
+
+eth = data.frame(timestamp = df_eth$timestamp, ETH = df_eth$close)
+
+sol = data.frame(timestamp = df_sol$timestamp, SOL = df_sol$close)
+
+ltc = data.frame(timestamp = df_ltc$timestamp, LTC = df_ltc$close)
+
+ada = data.frame(timestamp = df_ada$timestamp, ADA = df_ada$close)
+
+```
+
+Creating a merged dataframe for all currencies for checking for null values
+
+```{r}
+
+prices = Reduce(function(x, y) merge(x, y, by = "timestamp", all = TRUE), list(btc, eth, sol, ltc, ada))
+
+prices
+
+```
+
+Check for rows containing NA values and display the rows
+
+```{r}
+
+missing_rows = prices[!complete.cases(prices), ]
+
+print(missing_rows)
+
+```
+
+Dropping the specified timestamp
+
+```{r}
+
+df_btc = df_btc[df_btc$timestamp != "2021-04-25 04:01:00", ]
+df_eth = df_eth[df_eth$timestamp != "2021-04-25 04:01:00", ]
+df_ltc = df_ltc[df_ltc$timestamp != "2021-04-25 04:01:00", ]
+df_sol = df_sol[df_sol$timestamp != "2021-04-25 04:01:00", ]
+df_ada = df_ada[df_ada$timestamp != "2021-04-25 04:01:00", ]
+
+```
+
+Comparing with the expected timestamp of 5 year for 1 minute frequency and getting the missing timestamp
+
+```{r}
+
+prices$timestamp = as.POSIXct(prices$timestamp, format = "%Y-%m-%d %H:%M:%S")
+
+expected = seq(
+  from = min(prices$timestamp),
+  to = max(prices$timestamp),
+  by = "1 min"
+)
+
+# Print the results
+cat("Expected:", length(expected), "\n")
+cat("Actual:", nrow(prices), "\n")
+cat("Missing:", length(expected) - nrow(prices), "\n")
+
+```
+So as only 1000 values are missing from 2.6 million values we can use this dataset.
+
+Calculating the returns from the dataset
+
+```{r}
+
+library(dplyr)
+
+# BTC
+ret_btc = (df_btc$close - lag(df_btc$close)) / lag(df_btc$close)
+cat("BTC Returns:\n")
+print(ret_btc)
+
+# ETH
+ret_eth = (df_eth$close - lag(df_eth$close)) / lag(df_eth$close)
+cat("ETH Returns:\n")
+print(ret_eth)
+
+# SOL
+ret_sol = (df_sol$close - lag(df_sol$close)) / lag(df_sol$close)
+cat("SOL Returns:\n")
+print(ret_sol)
+
+# LTC
+ret_ltc = (df_ltc$close - lag(df_ltc$close)) / lag(df_ltc$close)
+cat("LTC Returns:\n")
+print(ret_ltc)
+
+# ADA
+ret_ada = (df_ada$close - lag(df_ada$close)) / lag(df_ada$close)
+cat("ADA Returns:\n")
+print(ret_ada)
+
+```
+
+Attaching the returns columns to their corresponding currency dataframe
+
+```{r}
+
+df_btc$return = ret_btc
+df_eth$return = ret_eth
+df_sol$return = ret_sol
+df_ltc$return = ret_ltc
+df_ada$return = ret_ada
+
+```
+
+Example for BTC dataframe
+
+```{r}
+
+head(df_btc)
+
+```
+
+
+Creating a combined returns dataframe for each currency
+
+```{r}
+
+# Creating a return dataframe
+
+returns = data.frame(
+  timestamp = df_btc$timestamp,
+  BTC = ret_btc,
+  ETH = ret_eth,
+  SOL = ret_sol,
+  LTC = ret_ltc,
+  ADA = ret_ada
+)
+
+returns
+
+# Removing nan rows
+returns = na.omit(returns)
+
+returns
+
+```
+
+Creating the Covariance Matrix for each day of the year
+
+```{r}
+
+
+# Realized covariance for 5 years
+
+returns$timestamp = as.Date(returns$timestamp)
+
+cov_matrices = list()
+
+unique_dates = unique(returns$timestamp)
+
+for(i in seq_along(unique_dates)) {
+  
+  date = unique_dates[i]
+  group = returns[returns$timestamp == date, ]
+  
+  day_returns = group[, setdiff(names(group), "timestamp")]
+  day_returns = na.omit(day_returns)
+  
+  realized_cov = t(as.matrix(day_returns)) %*% as.matrix(day_returns)
+  
+  cov_matrices[[paste0("d",i)]] = realized_cov
+}
+
+cov_matrices['d365']
+
+length(cov_matrices)
+
+
+```
+Converting to upper triangular matrix via cholesky decomposition
+
+```{r}
+
+P_list = list()
+
+for (d in cov_matrices) {
+  
+  P = chol(d)
+  P_list[[length(P_list) + 1]] = P
+  
+}
+
+cat("No of upper triangular matrices after cholesky decomposition: ", length(P_list))
+
+```
+
+Example from the list
+
+```{r}
+
+print(P_list[1:4])
+
+```
+
+Extracting the series for 15 cholesky factors, each of 365 days
+
+```{r}
+
+
+# Creating the time series for different cholesky factor
+
+extract_series = function(P_list, i, j) {
+  
+  # Iterate over every matrix of P_list
+  s = sapply(P_list, function(P) P[i,j])
+  
+  cat("No of values: ", length(s),"\t",
+      "Checking for NA values: ", sum(is.na(s)))
+  
+  return(s)
+}
+
+s11 = extract_series(P_list, 1, 1)
+s12 = extract_series(P_list, 1, 2)
+s13 = extract_series(P_list, 1, 3)
+s14 = extract_series(P_list, 1, 4)
+s15 = extract_series(P_list, 1, 5)
+
+s22 = extract_series(P_list, 2, 2)
+s23 = extract_series(P_list, 2, 3)
+s24 = extract_series(P_list, 2, 4)
+s25 = extract_series(P_list, 2, 5)
+
+s33 = extract_series(P_list, 3, 3)
+s34 = extract_series(P_list, 3, 4)
+s35 = extract_series(P_list, 3, 5)
+
+s44 = extract_series(P_list, 4, 4)
+s45 = extract_series(P_list, 4, 5)
+
+s55 = extract_series(P_list, 5, 5)
+
+series = data.frame(s11, s12, s13, s14, s15, s22, s23, s24, s25, s33, s34, s35, s44, s45, s55)
+
+```
+
+Creating the training and prediction function
+
+```{r}
+library(forecast)
+
+fixed_arma = function(series,
+                       train_end = 1095,
+                       forecast_start = 1096,
+                       forecast_end = 1460,
+                       p = 1,
+                       q = 1){
+
+  train <- series[1:train_end]
+  actual <- series[forecast_start:forecast_end]
+  h <- length(actual)
+
+  methods <- c("ML", "CSS-ML", "CSS")
+
+  fit <- NULL
+
+  # Try different estimation methods
+  for(method in methods){
+
+    fit <- tryCatch(
+      Arima(
+        train,
+        order = c(p, 0, q),
+        include.mean = TRUE,
+        method = method
+      ),
+      error = function(e) NULL
+    )
+
+    if(!is.null(fit)){
+      break
+    }
+  }
+
+  # If every method fails, return NULL
+  if(is.null(fit)){
+    return(NULL)
+  }
+
+  current_fit <- fit
+  current_series <- train
+
+  predictions <- numeric(h)
+  forecast_index <- forecast_start:forecast_end
+
+  for(i in seq_len(h)){
+
+    predictions[i] <- forecast(current_fit, h = 1)$mean
+
+    current_series <- c(current_series, actual[i])
+
+    current_fit <- tryCatch(
+      Arima(current_series, model = current_fit),
+      error = function(e){
+
+        # Refit from scratch using fallback methods
+        refit <- NULL
+
+        for(method in methods){
+
+          refit <- tryCatch(
+            Arima(
+              current_series,
+              order = c(p, 0, q),
+              include.mean = TRUE,
+              method = method
+            ),
+            error = function(e) NULL
+          )
+
+          if(!is.null(refit))
+            break
+        }
+
+        refit
+      }
+    )
+
+    # Stop if refit completely fails
+    if(is.null(current_fit)){
+      return(NULL)
+    }
+  }
+
+  rmse <- sqrt(mean((predictions - actual)^2))
+
+  return(
+    list(
+      model = fit,
+      predictions = predictions,
+      actual = actual,
+      forecast_index = forecast_index,
+      rmse = rmse
+    )
+  )
+}
+```
+
+Main Function for every series
+
+```{r}
+arma_cov_rmse <- function(series,
+                          cov_matrices,
+                          train_end = 1095,
+                          forecast_start = 1096,
+                          forecast_end = 1460,
+                          p = 1,
+                          q = 1){
+
+  if(ncol(series) != 15)
+    stop("series must contain the 15 upper-triangular Cholesky elements.")
+
+  results = vector("list", 15)
+  names(results) = colnames(series)
+
+  # Fit ARMA model to each Cholesky component
+  for(i in 1:15){
+
+    cat("Training:", colnames(series)[i], "\n")
+
+    results[[i]] = tryCatch(fixed_arma(
+    series = series[, i],
+    train_end = train_end,
+    forecast_start = forecast_start,
+    forecast_end = forecast_end,
+    p = p,
+    q = q
+    ),
+  error = function(e) NULL
+  )
+
+  if (is.null(results[[i]])) {
+    return(NULL)}
+  }
+
+  n_forecasts = length(results[[1]]$predictions)
+
+  pred_series = lapply(results, function(x) x$predictions)
+  names(pred_series) = colnames(series)
+
+  # Reconstruct covariance matrices
+  fcov_matrices = vector("list", n_forecasts)
+
+  for(k in 1:n_forecasts){
+
+    P_hat = matrix(
+      c(
+        pred_series[[1]][k],  pred_series[[2]][k],  pred_series[[3]][k],  pred_series[[4]][k],  pred_series[[5]][k],
+        0,                    pred_series[[6]][k],  pred_series[[7]][k],  pred_series[[8]][k],  pred_series[[9]][k],
+        0,                    0,                    pred_series[[10]][k], pred_series[[11]][k], pred_series[[12]][k],
+        0,                    0,                    0,                    pred_series[[13]][k], pred_series[[14]][k],
+        0,                    0,                    0,                    0,                    pred_series[[15]][k]
+      ),
+      nrow = 5,
+      byrow = TRUE
+    )
+
+    fcov_matrices[[k]] = t(P_hat) %*% P_hat
+  }
+
+  actual = cov_matrices[forecast_start:forecast_end]
+
+  idx = list(
+    H11 = c(1,1), H12 = c(1,2), H13 = c(1,3), H14 = c(1,4), H15 = c(1,5),
+    H22 = c(2,2), H23 = c(2,3), H24 = c(2,4), H25 = c(2,5),
+    H33 = c(3,3), H34 = c(3,4), H35 = c(3,5),
+    H44 = c(4,4), H45 = c(4,5),
+    H55 = c(5,5)
+  )
+
+  rmse = numeric(length(idx))
+  names(rmse) = names(idx)
+
+  predicted_elements = list()
+  actual_elements = list()
+
+  for(nm in names(idx)){
+
+    r = idx[[nm]][1]
+    c = idx[[nm]][2]
+
+    pred = sapply(fcov_matrices, function(H) H[r, c])
+    act  = sapply(actual, function(H) H[r, c])
+
+    predicted_elements[[nm]] = pred
+    actual_elements[[nm]] = act
+
+    rmse[nm] = sqrt(mean((act - pred)^2))
+  }
+
+  return(list(
+    p = p,
+    q = q,
+    rmse = rmse,
+    models = results,
+    predicted_cholesky = pred_series,
+    covariance_predictions = fcov_matrices,
+    predicted_elements = predicted_elements,
+    actual_elements = actual_elements
+  ))
+}
+```
+
+
+Creating the vectors for grid search
+
+```{r}
+# Hyperparameter grid
+
+grid = expand.grid(
+  p = c(1:20),
+  q = c(1:20),
+  stringsAsFactors = FALSE
+)
+
+print(nrow(grid))
+```
+
+Now, evaluating every combination of the grid and storing the result for all the series
+
+```{r}
+library(forecast)
+
+pb <- txtProgressBar(
+  min = 0,
+  max = nrow(grid),
+  style = 3
+)
+
+results <- vector("list", nrow(grid))
+
+for (i in seq_len(nrow(grid))) {
+
+  setTxtProgressBar(pb, i)
+
+  fit <- tryCatch(
+    arma_cov_rmse(
+      series = series,
+      cov_matrices = cov_matrices,
+      train_end = 1095,
+      forecast_start = 1096,
+      forecast_end = 1460,
+      p = grid$p[i],
+      q = grid$q[i]
+    ),
+    error = function(e) {
+      cat(
+        sprintf(
+          "\nFailed for p = %d, q = %d : %s\n",
+          grid$p[i], grid$q[i], e$message
+        )
+      )
+      NULL
+    }
+  )
+
+  if (is.null(fit)) {
+
+    results[[i]] <- data.frame(
+      p = grid$p[i],
+      q = grid$q[i],
+      H11 = NA,
+      H12 = NA,
+      H13 = NA,
+      H14 = NA,
+      H15 = NA,
+      H22 = NA,
+      H23 = NA,
+      H24 = NA,
+      H25 = NA,
+      H33 = NA,
+      H34 = NA,
+      H35 = NA,
+      H44 = NA,
+      H45 = NA,
+      H55 = NA,
+      stringsAsFactors = FALSE
+    )
+
+  } else {
+
+    results[[i]] <- data.frame(
+      p = grid$p[i],
+      q = grid$q[i],
+      H11 = fit$rmse["H11"],
+      H12 = fit$rmse["H12"],
+      H13 = fit$rmse["H13"],
+      H14 = fit$rmse["H14"],
+      H15 = fit$rmse["H15"],
+      H22 = fit$rmse["H22"],
+      H23 = fit$rmse["H23"],
+      H24 = fit$rmse["H24"],
+      H25 = fit$rmse["H25"],
+      H33 = fit$rmse["H33"],
+      H34 = fit$rmse["H34"],
+      H35 = fit$rmse["H35"],
+      H44 = fit$rmse["H44"],
+      H45 = fit$rmse["H45"],
+      H55 = fit$rmse["H55"],
+      stringsAsFactors = FALSE
+    )
+
+  }
+
+  ## Optional: save progress every 100 models
+  if (i %% 100 == 0) {
+    saveRDS(do.call(rbind, results[1:i]), "arma_progress.rds")
+  }
+}
+
+close(pb)
+
+results <- do.call(rbind, results)
+
+print(results)
+```
+
+```{r}
+save.image("arma_complete_tuned.RData")
+```
+
+Finding the parameter for best results that is lowest RMSE for s11
+
+```{r}
+
+results_s11 = results[order(results$H11), ]
+
+results_s11
+
+best_result_s11 = results_s11[1, ]
+
+best_result_s11
+
+```
+
+Prediction for the test dataset s11
+
+```{r}
+
+test_result_s11 = fixed_arma(series = s11, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s11$p, q = best_result_s11$q)
+
+print(test_result_s11)
+
+```
+
+Finding the parameter for best results that is lowest RMSE for s12
+
+```{r}
+
+results_s12 = results[order(results$H12), ]
+
+results_s12
+
+best_result_s12 = results_s12[1, ]
+
+best_result_s12
+
+```
+
+Prediction for the test dataset s12
+
+```{r}
+
+test_result_s12 = fixed_arma(series = s12, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s12$p, q = best_result_s12$q)
+
+print(test_result_s12)
+
+```
+
+Finding the parameter for best results that is lowest RMSE for s13
+
+```{r}
+
+results_s13 = results[order(results$H13), ]
+
+results_s13
+
+best_result_s13 = results_s13[1, ]
+
+best_result_s13
+
+```
+
+Prediction for the test dataset s13
+
+```{r}
+
+test_result_s13 = fixed_arma(series = s13, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s13$p, q = best_result_s13$q)
+
+print(test_result_s13)
+
+```
+
+Finding the parameter for best results that is lowest RMSE for s14
+
+```{r}
+
+results_s14 = results[order(results$H14), ]
+
+results_s14
+
+best_result_s14 = results_s14[1, ]
+
+best_result_s14
+
+```
+
+Prediction for the test dataset s14
+
+```{r}
+test_result_s14 = fixed_arma(series = s14, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s14$p, q = best_result_s14$q)
+
+print(test_result_s14)
+```
+
+Finding the parameter for best results that is lowest RMSE for s15
+
+```{r}
+
+results_s15 = results[order(results$H15), ]
+
+results_s15
+
+best_result_s15 = results_s15[1, ]
+
+best_result_s15
+
+```
+
+Prediction for the test dataset s15
+
+```{r}
+test_result_s15 = fixed_arma(series = s15, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s15$p, q = best_result_s15$q)
+
+print(test_result_s15)
+```
+
+Finding the parameter for best results that is lowest RMSE for s22
+
+```{r}
+
+results_s22 = results[order(results$H22), ]
+
+results_s22
+
+best_result_s22 = results_s22[1, ]
+
+best_result_s22
+
+```
+
+Prediction for the test dataset s22
+
+```{r}
+test_result_s22 = fixed_arma(series = s22, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s22$p, q = best_result_s22$q)
+
+print(test_result_s22)
+```
+
+Finding the parameter for best results that is lowest RMSE for s23
+
+```{r}
+
+results_s23 = results[order(results$H23), ]
+
+results_s23
+
+best_result_s23 = results_s23[1, ]
+
+best_result_s23
+
+```
+
+Prediction for the test dataset s23
+
+```{r}
+test_result_s23 = fixed_arma(series = s23, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s23$p, q = best_result_s23$q)
+
+print(test_result_s23)
+```
+
+Finding the parameter for best results that is lowest RMSE for s24
+
+```{r}
+
+results_s24 = results[order(results$H24), ]
+
+results_s24
+
+best_result_s24 = results_s24[1, ]
+
+best_result_s24
+
+```
+
+Prediction for the test dataset s24
+
+```{r}
+test_result_s24 = fixed_arma(series = s24, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s24$p, q = best_result_s24$q)
+
+print(test_result_s24)
+```
+
+Finding the parameter for best results that is lowest RMSE for s25
+
+```{r}
+
+results_s25 = results[order(results$H25), ]
+
+results_s25
+
+best_result_s25 = results_s25[1, ]
+
+best_result_s25
+
+```
+
+Prediction for the test dataset s25
+
+```{r}
+test_result_s25 = fixed_arma(series = s25, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s25$p, q = best_result_s25$q)
+
+print(test_result_s25)
+```
+
+
+Finding the parameter for best results that is lowest RMSE for s33
+
+```{r}
+
+results_s33 = results[order(results$H33), ]
+
+results_s33
+
+best_result_s33 = results_s33[1, ]
+
+best_result_s33
+
+```
+
+Prediction for the test dataset s33
+
+```{r}
+test_result_s33 = fixed_arma(series = s33, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s33$p, q = best_result_s33$q)
+
+print(test_result_s33)
+```
+
+Finding the parameter for best results that is lowest RMSE for s34
+
+```{r}
+
+results_s34 = results[order(results$H34), ]
+
+results_s34
+
+best_result_s34 = results_s34[1, ]
+
+best_result_s34
+
+```
+
+Prediction for the test dataset s34
+
+```{r}
+test_result_s34 = fixed_arma(series = s34, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s34$p, q = best_result_s34$q)
+
+print(test_result_s34)
+```
+
+Finding the parameter for best results that is lowest RMSE for s35
+
+```{r}
+
+results_s35 = results[order(results$H35), ]
+
+results_s35
+
+best_result_s35 = results_s35[1, ]
+
+best_result_s35
+
+```
+
+Prediction for the test dataset s35
+
+```{r}
+test_result_s35 = fixed_arma(series = s35, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s35$p, q = best_result_s35$q)
+
+print(test_result_s35)
+```
+
+Finding the parameter for best results that is lowest RMSE for s44
+
+```{r}
+
+results_s44 = results[order(results$H44), ]
+
+results_s44
+
+best_result_s44 = results_s44[1, ]
+
+best_result_s44
+
+```
+
+Prediction for the test dataset s44
+
+```{r}
+test_result_s44 = fixed_arma(series = s44, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s44$p, q = best_result_s44$q)
+
+print(test_result_s44)
+```
+
+Finding the parameter for best results that is lowest RMSE for s45
+
+```{r}
+
+results_s45 = results[order(results$H45), ]
+
+results_s45
+
+best_result_s45 = results_s45[1, ]
+
+best_result_s45
+
+```
+
+Prediction for the test dataset s45
+
+```{r}
+test_result_s45 = fixed_arma(series = s45, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s45$p, q = best_result_s45$q)
+
+print(test_result_s45)
+```
+
+Finding the parameter for best results that is lowest RMSE for s55
+
+```{r}
+
+results_s55 = results[order(results$H55), ]
+
+results_s55
+
+best_result_s55 = results_s55[1, ]
+
+best_result_s55
+
+```
+
+Prediction for the test series s55
+
+```{r}
+test_result_s55 = fixed_arma(series = s55, train_end = 1095, forecast_start = 1461, forecast_end = 1826, p = best_result_s55$p, q = best_result_s55$q)
+
+print(test_result_s55)
+```
+
+Recreating the original covariance matrix with the best result of each covariance matrix
+
+```{r}
+
+fcov_matrices = list()
+
+for (k in seq_along(test_result_s55$predictions)) {
+  P_hat = matrix(
+    c(
+      test_result_s11$predictions[k], test_result_s12$predictions[k], test_result_s13$predictions[k], test_result_s14$predictions[k], test_result_s15$predictions[k],
+      0,           test_result_s22$predictions[k], test_result_s23$predictions[k], test_result_s24$predictions[k], test_result_s25$predictions[k],
+      0,           0,           test_result_s33$predictions[k], test_result_s34$predictions[k], test_result_s35$predictions[k],
+      0,           0,           0,           test_result_s44$predictions[k], test_result_s45$predictions[k],
+      0,           0,           0,           0,           test_result_s55$predictions[k]
+    ),
+    nrow = 5,
+    byrow = TRUE
+  )
+
+  G_hat <- t(P_hat) %*% P_hat
+
+  day <- 1461 + (k - 1)
+
+  fcov_matrices[[paste0("d", day)]] = G_hat
+}
+
+```
+
+```{r}
+print(fcov_matrices['d1826'])
+print(length(fcov_matrices))
+```
+
+Creating a function for checking Symmetry and Positive Definiteness of the matrix
+
+```{r}
+
+check_cov_matrices <- function(cov_list, tol = 0) {
+
+  results = data.frame(
+    Matrix = names(cov_list),
+    Symmetric = logical(length(cov_list)),
+    Positive_Definite = logical(length(cov_list))
+  )
+
+  for (i in seq_along(cov_list)) {
+
+    G = cov_list[[i]]
+
+    # Symmetry check
+    symmetric = isTRUE(all.equal(G, t(G), tolerance = tol))
+
+    # Positive definiteness check
+    eigvals = eigen(G, symmetric = TRUE, only.values = TRUE)$values
+
+    positive_definite = all(eigvals > 0)
+
+    results$Symmetric[i] = symmetric
+    results$Positive_Definite[i] = positive_definite
+  }
+
+  return(results)
+}
+
+```
+
+Result after checking positive definiteness
+
+```{r}
+
+result = check_cov_matrices(fcov_matrices)
+print(result)
+
+```
+
+Evaluation of variance prediction for the model via RMSE hyperparameter tuning
+
+```{r}
+
+library(jsonlite)
+
+# Evaluation for Variance
+# Asset names
+asset_names = c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+results = data.frame()
+
+for (i in 1:5) {
+
+  actual = c()
+  forecast = c()
+
+  # Starting evaluation from day 1461 to day 1826
+  for (day in 1461:1826) {
+
+    actual = c(actual, cov_matrices[[paste0("d", day)]][i, i])
+
+    forecast = c(forecast,fcov_matrices[[paste0("d", day)]][i, i])
+  }
+
+  # Metrics
+  mse = mean((actual - forecast)^2)
+
+  mae = mean(abs(actual - forecast))
+
+  r2 = 1 - (sum((actual - forecast)^2) / sum((actual - mean(actual))^2))
+
+  # Mincer-Zarnowitz regression
+  
+  model = lm(actual ~ forecast)
+
+  alpha = coef(model)[1]
+
+  beta = coef(model)[2]
+
+  r2_mz = summary(model)$r.squared
+
+  # Store results
+  results = rbind(results, data.frame(Asset = asset_names[i], MSE = mse, MAE = mae, R2 = r2, alpha = alpha, beta = beta, R2_MZ = r2_mz))
+}
+
+# Print results
+print(results)
+
+# Write to JSON
+write_json(
+  results,
+  path = "variance_arma_complete_1096.json",
+  pretty = TRUE,
+  auto_unbox = TRUE
+)
+
+```
+
+Evaluation of covariance prediction for the model via RMSE hyperparameter tuning
+
+```{r}
+
+library(jsonlite)
+
+# Asset names
+assets <- c("BTC", "ETH", "SOL", "LTC", "ADA")
+
+# Covariance pairs
+pairs = list(
+  c(1, 2), c(1, 3), c(1, 4), c(1, 5),
+  c(2, 3), c(2, 4), c(2, 5),
+  c(3, 4), c(3, 5),
+  c(4, 5)
+)
+
+results = data.frame()
+
+# Common time points
+common_times <- sort(intersect(names(cov_matrices), names(fcov_matrices)))
+
+print(length(common_times))
+print(common_times)
+
+cat("\n\n")
+
+
+for (pair in pairs) {
+
+  i = pair[1]
+  j = pair[2]
+
+  y_true = c()
+  y_pred = c()
+
+  for (t in common_times) {
+
+    y_true = c(y_true, cov_matrices[[t]][i, j])
+
+    y_pred <- c(y_pred, fcov_matrices[[t]][i, j])
+    }
+
+  # MSE
+  mse = mean((y_true - y_pred)^2)
+
+  # MAE
+  mae = mean(abs(y_true - y_pred))
+
+  # R² score
+   
+  r2_score = 1 - sum((y_true - y_pred)^2) / sum((y_true - mean(y_true))^2)
+
+  # Mincer-Zarnowitz regression
+  model = lm(y_true ~ y_pred)
+
+  alpha = coef(model)[1]
+  beta  = coef(model)[2]
+  r2_mz = summary(model)$r.squared
+
+  # Store results
+  results = rbind(results, data.frame(pair = paste0(assets[i], "/", assets[j]), MSE = mse, MAE = mae, R2_score = r2_score, alpha = alpha, beta = beta, R2_MZ = r2_mz))
+
+}
+
+print(results)
+
+# Write to JSON
+write_json(
+  results,
+  path = "covariance_arma_complete_1096.json",
+  pretty = TRUE,
+  auto_unbox = TRUE
+)
+
+```
+
+Exporting the forecasted data for plotting
+
+```{r}
+
+arma_forecast = fcov_matrices
+
+save(arma_forecast, file = "arma_forecasts_complete_1096.RData")
+
+```
+
+```{r}
+save.image("arma_complete_1096.RData")
+```
+
+Residual Plots
+
+
+######################################################################################
+
+```{r}
+res_s11 = test_result_s11$actual - test_result_s11$predictions
+res_s12 = test_result_s12$actual - test_result_s12$predictions 
+res_s13 = test_result_s13$actual - test_result_s13$predictions
+res_s14 = test_result_s14$actual - test_result_s14$predictions 
+res_s15 = test_result_s15$actual - test_result_s15$predictions 
+
+res_s22 = test_result_s22$actual - test_result_s22$predictions 
+res_s23 = test_result_s23$actual - test_result_s23$predictions 
+res_s24 = test_result_s24$actual - test_result_s24$predictions 
+res_s25 = test_result_s25$actual - test_result_s25$predictions 
+
+res_s33 = test_result_s33$actual - test_result_s33$predictions 
+res_s34 = test_result_s34$actual - test_result_s34$predictions 
+res_s35 = test_result_s35$actual - test_result_s35$predictions 
+
+res_s44 = test_result_s44$actual - test_result_s44$predictions 
+res_s45 = test_result_s45$actual - test_result_s45$predictions 
+
+res_s55 = test_result_s55$actual - test_result_s55$predictions
+
+```
+
+Residual Plots
+
+
+Bitcoin
+
+```{r}
+plot(test_result_s11$actual, res_s11,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+BTC/ETH plot
+```{r}
+plot(test_result_s12$actual, res_s12,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+
+BTC/SOL plot
+```{r}
+plot(test_result_s13$actual, res_s13,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+BTC/LTC plot
+```{r}
+plot(test_result_s14$actual, res_s14,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+BTC/ADA plot
+```{r}
+plot(test_result_s15$actual, res_s15,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH plot
+```{r}
+plot(test_result_s22$actual, res_s22,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH/SOL plot
+```{r}
+plot(test_result_s23$actual, res_s23,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH/LTC plot
+```{r}
+plot(test_result_s24$actual, res_s24,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ETH/ADA plot
+```{r}
+plot(test_result_s25$actual, res_s25,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+SOL plot
+```{r}
+plot(test_result_s33$actual, res_s33,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+SOL/LTC plot
+```{r}
+plot(test_result_s34$actual, res_s34,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+SOL/ADA plot
+```{r}
+plot(test_result_s35$actual, res_s35,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+LTC plot
+```{r}
+plot(test_result_s44$actual, res_s44,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+LTC/ADA plot
+```{r}
+plot(test_result_s45$actual, res_s45,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+```
+
+ADA plot
+```{r}
+plot(test_result_s55$actual, res_s55,xlab = "Predicted", ylab = "Residual", pch = 1)
+
+abline(h = 0, col = "red")
+
+```
+
